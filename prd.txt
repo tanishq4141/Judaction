@@ -1,0 +1,982 @@
+JudicialAction AI
+Product Requirements Document
+From Court Judgments to Verified Action Plans
+
+3-Phase Implementation Plan
+
+Field
+
+Value
+
+Version
+
+1.0
+
+Date
+
+May 2026
+
+Classification
+
+Internal — Team Distribution
+
+Problem Statement
+
+Theme 11 — CeG CCMS Judgment Processing
+
+JudicialAction AI — PRD v1.0
+
+Table of Contents
+1. Executive Summary
+2. Problem Context
+3. Solution Architecture Overview
+4. Phase 1 — Intelligent Extraction Engine (Weeks 1–3)
+5. Phase 2 — AI Action Plan & HITL Verification (Weeks 4–6)
+6. Phase 3 — Dashboard, Integration & Hardening (Weeks 7–9)
+7. Technical Stack
+8. Data Model
+9. Risk Register & Mitigations
+10. Definition of Done
+
+JudicialAction AI — PRD v1.0
+
+1. Executive Summary
+JudicialAction AI is an intelligent orchestration layer for the Centre for e-Governance’s Court
+Case Monitoring System (CCMS). It transforms unstructured court judgment PDFs into
+structured, verified, and time-bound administrative action plans. The system uses layout-aware
+document intelligence and LLM-powered reasoning to extract case metadata, generate
+compliance action items, calculate appellate deadlines, and present verified results through a
+decision-support dashboard.
+
+This PRD defines a 3-phase, 9-week build plan. Each phase produces a shippable increment
+with clear stage gates. No phase begins until the prior phase’s deliverables pass review.
+
+2. Problem Context
+Court judgments fetched into CCMS via the High Court CIS API arrive as multi-page PDFs
+containing complex legal text. Critical administrative directives (compliance orders, appeal
+windows, responsible departments) are buried in unstructured prose. Government officials must
+manually read entire documents to identify required actions, leading to missed deadlines, noncompliance risk, and potential contempt proceedings.
+
+Key Pain Points
+•
+•
+•
+•
+
+Judgments are lengthy, unstructured, and available only as PDFs (scanned or digital).
+No automated extraction of actionable directives, deadlines, or responsible parties.
+Manual interpretation creates delays, inconsistencies, and compliance risk.
+No centralized view of pending actions across departments.
+
+3. Solution Architecture Overview
+The system operates as a 4-stage pipeline with explicit stage gates between each step. Each
+stage produces a versioned artifact that is auditable and traceable.
+
+Stage
+
+Function
+
+Output Artifact
+
+1. Ingest &
+Extract
+
+PDF intake, OCR routing, layout-aware
+text extraction with spatial coordinates
+
+ExtractionRecord (JSON + bounding
+boxes)
+
+2. Reason & Plan
+
+LLM-powered action plan generation
+using evaluator-refiner loop
+
+ActionPlan (structured JSON)
+
+3. Verify (HITL
+Gate)
+
+Human reviewer approves, edits, or
+rejects each action item with source
+highlights
+
+VerifiedActionPlan (immutable, auditlogged)
+
+JudicialAction AI — PRD v1.0
+
+Stage
+
+Function
+
+Output Artifact
+
+4. Present
+
+Dashboard display of verified action
+plans only
+
+Department-wise dashboard views
+
+One judgment can produce multiple action items (one-to-many relationship). Each action item
+carries its own department assignment, deadline, status, and confidence score. Only items that
+pass the HITL gate (Stage 3) are visible in the dashboard (Stage 4).
+
+JudicialAction AI — PRD v1.0
+
+PHASE 1
+Intelligent Extraction Engine
+Timeline: Weeks 1–3
+
+4. Phase 1 — Intelligent Extraction Engine
+4.1 Objective
+Build a robust document ingestion pipeline that accepts court judgment PDFs (both digitalnative and scanned), extracts structured case metadata, and stores spatial coordinates for
+every extracted text block to enable source highlighting in later phases.
+
+4.2 Scope
+PDF Intake & Routing
+•
+•
+•
+•
+•
+
+Accept PDF uploads via REST API endpoint (POST /api/v1/judgments).
+Classify each PDF as digital-native or scanned using heuristic detection (text layer
+presence check).
+Route digital PDFs to PyMuPDF (Fitz) for fast text extraction with coordinate
+preservation.
+Route scanned PDFs to Amazon Textract for OCR, then normalize output to the same
+coordinate schema.
+Handle edge cases: corrupted PDFs return a structured error; mixed PDFs (some pages
+scanned, some digital) are processed page-by-page with appropriate routing.
+
+Layout-Aware Extraction
+•
+•
+•
+•
+
+Extract raw text blocks with bounding-box coordinates (page number, x, y, width, height)
+for every paragraph.
+Preserve document structure: detect headings, numbered paragraphs, order sections,
+and signature blocks.
+Identify and tag tabular content within judgments (cause title tables, compliance tables).
+Store extraction output as an ExtractionRecord JSON artifact with full spatial metadata.
+
+Structured Field Extraction (LLM Pass)
+•
+•
+•
+
+Pass extracted text to Claude 3.5 Sonnet (via AWS Bedrock) with a structured extraction
+prompt.
+Extract: Case Number, Case Title, Court Name, Bench (judge names), Date of Order,
+Date of Judgment, Petitioner(s), Respondent(s), Case Type (Writ Petition, Civil Appeal,
+etc.), and Disposition (Allowed, Dismissed, Partly Allowed).
+Each extracted field includes a confidence score (0.0–1.0) and a source_ref linking back
+to the bounding-box coordinates in the ExtractionRecord.
+
+JudicialAction AI — PRD v1.0
+
+•
+
+Fields with confidence below 0.7 are flagged as “low confidence” for priority human
+review.
+
+4.3 Technical Specifications
+Component
+
+Technology
+
+Notes
+
+PDF Text Extraction
+
+PyMuPDF (Fitz) v1.24+
+
+Digital PDFs; preserves coordinates
+
+OCR Engine
+
+Amazon Textract
+
+Scanned PDFs; returns word-level bounding
+boxes
+
+LLM Provider
+
+AWS Bedrock (Claude 3.5
+Sonnet)
+
+Structured extraction prompt with JSON
+output mode
+
+Storage
+
+PostgreSQL + S3
+
+Metadata in PG; original PDFs and
+ExtractionRecords in S3
+
+API Framework
+
+FastAPI
+
+Async processing; background task queue for
+extraction
+
+Task Queue
+
+Celery + Redis
+
+Async PDF processing; retry on transient
+failures
+
+4.4 Data Model (Phase 1 Entities)
+Entity
+
+Key Fields
+
+Relationships
+
+Judgment
+
+id, case_number, case_title, court, bench,
+order_date, judgment_date, disposition,
+pdf_s3_key, extraction_record_s3_key, status
+(extracted/verified/failed), created_at
+
+Has many ActionItems (Phase
+2)
+
+ExtractionRecord
+
+id, judgment_id, raw_text, structured_fields
+(JSONB), bounding_boxes (JSONB),
+confidence_scores (JSONB),
+extractor_version, created_at
+
+Belongs to Judgment
+
+Party
+
+id, judgment_id, name, role
+(petitioner/respondent), department (nullable)
+
+Belongs to Judgment
+
+4.5 Error Handling
+•
+•
+•
+•
+
+Corrupted/unreadable PDFs: return HTTP 422 with structured error; log to dead-letter
+queue for manual review.
+Textract timeout: retry 3 times with exponential backoff; if all fail, mark as
+“extraction_failed” and notify via webhook.
+LLM extraction returns malformed JSON: retry with stricter prompt; if still fails, store raw
+text and flag for manual extraction.
+Low-confidence extraction (>50% of fields below 0.7): auto-flag entire judgment for
+priority human review.
+
+4.6 Phase 1 Deliverables
+
+JudicialAction AI — PRD v1.0
+
+Deliverable
+
+Owner
+
+Status Gate
+
+PDF upload API endpoint (digital + scanned routing)
+
+Backend
+
+API tests pass
+
+PyMuPDF extraction with coordinate preservation
+
+Backend
+
+Unit tests on 10+
+sample PDFs
+
+Textract integration for scanned PDFs
+
+Backend
+
+End-to-end test
+with 5 scanned
+samples
+
+LLM structured extraction with confidence scores
+
+Backend
+
+Accuracy >80%
+on test corpus
+
+ExtractionRecord schema and storage pipeline
+
+Backend
+
+Schema migration
+deployed
+
+Error handling and dead-letter queue
+
+Backend
+
+All failure paths
+tested
+
+4.7 Phase 1 Exit Criteria
+•
+•
+•
+•
+•
+
+A digital-native PDF can be uploaded and returns structured JSON with case metadata
+and bounding boxes within 30 seconds.
+A scanned PDF can be uploaded and returns the same structured output within 90
+seconds.
+Extraction accuracy exceeds 80% on a test corpus of 20 judgments (manually
+validated).
+All error paths return structured error responses (no unhandled exceptions).
+Phase 1 demo reviewed and approved by team lead before Phase 2 begins.
+
+JudicialAction AI — PRD v1.0
+
+PHASE 2
+AI Action Plan & Human Verification
+Timeline: Weeks 4–6
+
+5. Phase 2 — AI Action Plan & HITL Verification
+5.1 Objective
+Build the reasoning layer that transforms extracted judgment data into structured, time-bound
+administrative action plans, and the human-in-the-loop verification interface that ensures no AIgenerated data reaches the dashboard without human approval.
+
+5.2 Scope
+Evaluator-Refiner Action Plan Generation
+The action plan generator uses a two-pass LLM architecture:
+
+•
+
+•
+
+Refiner Pass: Takes the ExtractionRecord and generates a draft action plan. For each
+directive found in the judgment, it produces an ActionItem with: action_type (comply,
+appeal, pay, transfer, report, stay), description, responsible_department,
+explicit_deadline (if stated in judgment), inferred_deadline (calculated from Limitation
+Act), priority (critical/high/medium/low), and source_refs (bounding box links to original
+text).
+Evaluator Pass: A second LLM call scores the draft against a structured checklist: (a)
+Does every action item have a source_ref? (b) Are all mentioned departments captured?
+(c) Are deadlines present where the judgment specifies them? (d) Is the action_type
+classification reasonable? If the score is below 80%, the evaluator returns specific
+feedback and the refiner re-generates (max 2 retries).
+
+Limitation Period Calculation
+•
+•
+•
+•
+
+For action items classified as “appeal”, automatically calculate the appellate deadline
+using the formula: Deadline = Order Date + Prescribed Period − Excluded Time.
+Prescribed periods: 30 days for Writ Appeals, 90 days for Special Leave Petitions (SLP),
+30 days for Review Petitions. These are configurable per jurisdiction.
+Excluded time: days between order date and certified copy receipt (input field for HITL
+reviewer to provide if not in judgment).
+Generate a Contempt Risk Score: High (< 7 days remaining), Medium (7–15 days), Low
+(> 15 days). This score updates daily via a scheduled job.
+
+Human-in-the-Loop Verification Interface
+
+JudicialAction AI — PRD v1.0
+
+•
+•
+•
+•
+•
+•
+•
+
+Split-pane verification UI: left panel shows the original PDF rendered via PDF.js; right
+panel shows the AI-generated action plan.
+Source highlighting: when a reviewer hovers over any extracted field or action item, the
+corresponding text in the PDF is highlighted using the stored bounding-box coordinates.
+Confidence-based flagging: fields with confidence < 0.7 are displayed with a red border
+and “Low Confidence” badge. These require explicit reviewer confirmation.
+Reviewer actions per action item: Approve (as-is), Edit (modify any field, with edit
+logged), Reject (with mandatory rejection reason).
+Bulk operations: “Approve All High-Confidence” button for items with confidence > 0.9
+(with confirmation dialog).
+Audit trail: every reviewer action is logged with timestamp, reviewer ID, original value,
+and new value (if edited).
+Only action items with status = “approved” are promoted to the dashboard (Phase 3).
+
+5.3 Data Model (Phase 2 Entities)
+Entity
+
+Key Fields
+
+Relationships
+
+ActionItem
+
+id, judgment_id, action_type, description,
+responsible_department, explicit_deadline,
+inferred_deadline, priority, contempt_risk_score,
+confidence, source_refs (JSONB), status
+(pending/approved/edited/rejected), reviewer_id,
+reviewed_at, rejection_reason
+
+Belongs to Judgment
+
+AuditLog
+
+id, action_item_id, reviewer_id, action
+(approve/edit/reject), field_changed, old_value,
+new_value, timestamp
+
+Belongs to ActionItem
+
+LimitationConfig
+
+id, appeal_type, prescribed_days, jurisdiction,
+effective_from
+
+Referenced by
+ActionItem
+
+5.4 Phase 2 Deliverables
+Deliverable
+
+Owner
+
+Status Gate
+
+Evaluator-Refiner action plan generation pipeline
+
+Backend
+
+Generates valid
+plans for 90% of
+test corpus
+
+Limitation period calculation engine
+
+Backend
+
+Unit tests for all
+appeal types
+
+Contempt Risk Score computation + daily cron job
+
+Backend
+
+Score updates
+verified over 7day test
+
+Split-pane HITL verification UI with PDF.js
+
+Frontend
+
+Usability review
+by 2 team
+members
+
+Source highlighting via bounding-box overlay
+
+Frontend
+
+Works on 10+
+sample
+judgments
+
+JudicialAction AI — PRD v1.0
+
+Deliverable
+
+Owner
+
+Status Gate
+
+Approve/Edit/Reject workflow with audit logging
+
+Full-stack
+
+Audit log entries
+verified
+
+Bulk approval for high-confidence items
+
+Frontend
+
+Confirmation
+dialog + logging
+verified
+
+5.5 Phase 2 Exit Criteria
+•
+•
+•
+•
+•
+
+End-to-end flow works: upload PDF → extraction → action plan generation → HITL
+review → approved items stored with audit trail.
+Action plan quality: evaluator pass rate > 80% on first attempt across test corpus.
+Limitation deadlines are correctly calculated for all configured appeal types.
+HITL interface demo reviewed and approved; source highlighting works accurately on
+10+ sample judgments.
+No approved action item exists without a corresponding audit log entry.
+
+JudicialAction AI — PRD v1.0
+
+PHASE 3
+Dashboard, Integration & Hardening
+Timeline: Weeks 7–9
+
+6. Phase 3 — Dashboard, Integration & Hardening
+6.1 Objective
+Build the decision-support dashboard that displays only verified action plans, implement the
+escalation and notification system, harden the system for production readiness, and prepare for
+CCMS integration.
+
+6.2 Scope
+Decision-Support Dashboard
+•
+•
+•
+•
+•
+•
+
+Department-wise view: filter and group action items by responsible department. Each
+department sees only its own pending actions.
+Priority queue: default sort by deadline urgency (nearest deadline first). Contempt Risk
+Score displayed as a color-coded badge (red/amber/green).
+Department compliance scorecard: percentage of action items completed on-time vs.
+overdue, displayed as a summary card per department.
+Action item detail view: click-through to see full judgment context, AI-generated plan,
+reviewer notes, and source highlights.
+Timeline view: Gantt-style visualization of all active deadlines across departments.
+Export: CSV and PDF export of filtered action items for offline reporting.
+
+Escalation & Notification System
+•
+•
+•
+
+Auto-escalation: if an action item is not verified within 48 hours of generation, auto-notify
+the assigned reviewer and their supervisor.
+Deadline alerts: 7-day, 3-day, and 1-day reminders for approaching deadlines. Critical
+items (Contempt Risk = High) trigger daily alerts.
+Notification channels: email (via SMTP/SES) and in-app notification center. Webhook
+support for future CCMS integration.
+
+Production Hardening
+•
+•
+•
+
+Authentication and authorization: role-based access control (RBAC) with roles — Admin,
+Reviewer, Department Head, Viewer. JWT-based auth.
+Data sovereignty: all data remains in AWS ap-south-1 (Mumbai). PII redaction pipeline
+for any data sent to Bedrock (party names, Aadhaar numbers if present).
+Rate limiting and input validation: max PDF size 50MB, rate limit 100 uploads/hour per
+user. Input sanitization on all API endpoints.
+
+JudicialAction AI — PRD v1.0
+
+•
+•
+
+Logging and monitoring: structured JSON logging, CloudWatch dashboards for API
+latency, extraction success rate, and queue depth.
+Backup and recovery: daily PostgreSQL snapshots, S3 versioning on all PDF and
+artifact buckets, RTO < 4 hours.
+
+CCMS Integration Preparation
+•
+•
+•
+
+API contract: document the webhook/API contract for CCMS to push judgment PDFs
+directly into JudicialAction AI.
+Status callback: implement a callback endpoint that CCMS can poll to check extraction
+and verification status.
+Data mapping: document the mapping between JudicialAction AI’s data model and
+CCMS’s existing case schema.
+
+6.3 Phase 3 Deliverables
+Deliverable
+
+Owner
+
+Status Gate
+
+Department-wise dashboard with priority queue
+
+Frontend
+
+Loads in < 2s with
+500+ action items
+
+Compliance scorecard per department
+
+Full-stack
+
+Accuracy verified
+against test data
+
+Timeline/Gantt view of active deadlines
+
+Frontend
+
+Renders correctly
+for 100+ items
+
+Escalation engine (48-hour auto-escalate)
+
+Backend
+
+End-to-end test
+with mock clock
+
+Deadline alert system (7/3/1 day reminders)
+
+Backend
+
+Alerts verified for
+all risk levels
+
+RBAC with JWT auth (4 roles)
+
+Backend
+
+Auth tests for all
+role permutations
+
+PII redaction pipeline
+
+Backend
+
+Redaction verified
+on 10 sample
+judgments
+
+CSV/PDF export
+
+Full-stack
+
+Export matches
+dashboard filters
+
+CCMS integration API contract (documented)
+
+Backend
+
+API spec
+reviewed by team
+
+Monitoring dashboards (CloudWatch)
+
+DevOps
+
+All key metrics
+visible
+
+6.4 Phase 3 Exit Criteria
+•
+•
+•
+
+Dashboard loads within 2 seconds with 500+ action items in the database.
+RBAC enforced: a Viewer role cannot approve/reject action items; a Department Head
+sees only their department’s data.
+Escalation fires correctly when a 48-hour window is breached (tested with mock clock).
+
+JudicialAction AI — PRD v1.0
+
+•
+•
+•
+•
+
+PII redaction removes all identified PII before any text is sent to Bedrock.
+Full end-to-end demo: PDF upload → extraction → action plan → HITL review →
+approved items on dashboard → deadline alert fires.
+CCMS integration API spec documented and reviewed.
+Production readiness review completed by team.
+
+JudicialAction AI — PRD v1.0
+
+7. Technical Stack
+Layer
+
+Technology
+
+Purpose
+
+AI/LLM
+
+AWS Bedrock (Claude 3.5
+Sonnet / Amazon Nova)
+
+Structured extraction, action plan
+generation, evaluator-refiner loop
+
+Document
+Intelligence
+
+PyMuPDF (Fitz)
+
+Digital PDF text + coordinate extraction
+
+OCR
+
+Amazon Textract
+
+Scanned PDF processing
+
+Backend
+
+FastAPI + LangChain
+
+API layer, agentic workflow orchestration
+
+Task Queue
+
+Celery + Redis
+
+Async PDF processing, scheduled jobs
+
+Database
+
+PostgreSQL
+
+Structured metadata, action items, audit
+logs
+
+Object Storage
+
+Amazon S3
+
+PDFs, ExtractionRecords, artifacts
+
+Frontend
+
+React + PDF.js
+
+Dashboard, HITL verification UI, source
+highlighting
+
+Auth
+
+JWT + RBAC
+
+Role-based access control
+
+Monitoring
+
+CloudWatch
+
+API metrics, extraction success rates,
+queue depth
+
+Infrastructure
+
+AWS (ap-south-1)
+
+Data sovereignty compliance, DPDP Act
+
+JudicialAction AI — PRD v1.0
+
+8. Data Model (Complete)
+All entities across all three phases, showing the full relational model:
+
+Entity
+
+Key Fields
+
+Phase
+
+Judgment
+
+id, case_number, case_title, court, bench, order_date,
+judgment_date, case_type, disposition, petitioners,
+respondents, pdf_s3_key, extraction_record_s3_key,
+status, created_at
+
+1
+
+ExtractionRecord
+
+id, judgment_id, raw_text, structured_fields,
+bounding_boxes, confidence_scores, extractor_version
+
+1
+
+Party
+
+id, judgment_id, name, role, department
+
+1
+
+ActionItem
+
+id, judgment_id, action_type, description,
+responsible_department, explicit_deadline,
+inferred_deadline, priority, contempt_risk_score,
+confidence, source_refs, status, reviewer_id,
+reviewed_at, rejection_reason
+
+2
+
+AuditLog
+
+id, action_item_id, reviewer_id, action, field_changed,
+old_value, new_value, timestamp
+
+2
+
+LimitationConfig
+
+id, appeal_type, prescribed_days, jurisdiction,
+effective_from
+
+2
+
+User
+
+id, name, email, role (admin/reviewer/dept_head/viewer),
+department, created_at
+
+3
+
+Notification
+
+id, user_id, action_item_id, type
+(escalation/deadline_alert), channel, sent_at,
+acknowledged_at
+
+3
+
+JudicialAction AI — PRD v1.0
+
+9. Risk Register & Mitigations
+Risk
+
+Impact
+
+Likelihood
+
+Mitigation
+
+Scanned PDFs with
+poor image quality
+produce garbage
+OCR output
+
+High
+
+Medium
+
+Pre-process with image enhancement (deskew,
+contrast). Fall back to manual extraction queue if
+Textract confidence is below threshold.
+
+LLM hallucination: AI
+generates action
+items not present in
+judgment
+
+Critical
+
+Medium
+
+Every action item requires source_refs.
+Evaluator pass checks source linkage. HITL
+gate is mandatory — no automated promotion.
+
+Single judgment
+contains 10+
+directives to different
+departments
+
+Medium
+
+High
+
+Data model supports one-to-many. UI handles
+long lists with pagination and bulk operations.
+
+Limitation period
+miscalculation leads
+to missed appeal
+window
+
+Critical
+
+Low
+
+Calculation is rule-based (not LLM). Unit tests
+for every appeal type. HITL reviewer must
+confirm deadline fields.
+
+Bedrock API latency
+spikes cause
+extraction timeouts
+
+Medium
+
+Medium
+
+Async processing via Celery. User sees
+“processing” status. Retry with exponential
+backoff. Alert on p99 latency.
+
+Sensitive PII (names,
+Aadhaar) leaked to
+Bedrock
+
+Critical
+
+Low
+
+PII redaction pipeline runs before any text is
+sent to Bedrock. Regex + NER-based detection.
+Audit log on all LLM calls.
+
+JudicialAction AI — PRD v1.0
+
+10. Definition of Done
+The product is considered complete when all of the following are true:
+
+1. A court judgment PDF (digital or scanned) can be uploaded and produces structured
+case metadata with >80% accuracy.
+2. The AI generates a structured action plan with source-linked action items, and an
+evaluator pass validates quality.
+3. A human reviewer can verify every action item via a split-pane UI with PDF source
+highlighting, and approve/edit/reject with full audit trail.
+4. Only approved action items appear on the dashboard, grouped by department, sorted by
+deadline urgency, with Contempt Risk Scores.
+5. Limitation period deadlines are automatically calculated for all configured appeal types.
+6. Escalation fires when items are unverified for >48 hours. Deadline alerts fire at 7/3/1
+days.
+7. RBAC enforces role-based data access (4 roles).
+8. PII is redacted before any text is sent to the LLM provider.
+9. Full end-to-end flow demonstrated and reviewed by the team.
+10. CCMS integration API contract documented and ready for handoff.
+
+End of Document — JudicialAction AI PRD v1.0
+
+
