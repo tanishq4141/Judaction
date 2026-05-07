@@ -52,6 +52,7 @@ const Dashboard: React.FC = () => {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [cases, setCases] = useState<Judgment[]>([]);
   const [loading, setLoading] = useState(false);
+  const [aiProcessing, setAiProcessing] = useState(false);
   const [expandedTaskId, setExpandedTaskId] = useState<number | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<Partial<Task>>({});
@@ -98,30 +99,42 @@ const Dashboard: React.FC = () => {
 
     setLoading(true);
     try {
-      await uploadJudgment(file, caseNumber, caseTitle, court, bench);
-      alert('Judgment uploaded! AI is processing the document and generating draft tasks...');
+      const result = await uploadJudgment(file, caseNumber, caseTitle, court, bench);
       
       setCaseNumber('');
       setCaseTitle('');
       setBench('');
       setFile(null);
-      
       setActiveTab('dashboard');
-      let attempts = 0;
-      const interval = setInterval(async () => {
-        await loadTasks();
-        await loadCases();
-        attempts++;
-        if (attempts >= 5) {
-          clearInterval(interval);
-          setLoading(false);
+      setLoading(false);
+      setAiProcessing(true);
+
+      // Poll until AI finishes
+      const judgmentId = result.judgment_id;
+      const poll = setInterval(async () => {
+        const updatedCases = await fetchJudgments();
+        const j = updatedCases.find((c: Judgment) => c.id === judgmentId);
+        if (j && j.status !== 'processing') {
+          clearInterval(poll);
+          setAiProcessing(false);
+          await loadTasks();
+          await loadCases();
         }
-      }, 3000);
+      }, 2000);
+
+      // Safety timeout after 2 minutes
+      setTimeout(() => {
+        clearInterval(poll);
+        setAiProcessing(false);
+        loadTasks();
+        loadCases();
+      }, 120000);
       
     } catch (error) {
       console.error(error);
       alert('Failed to upload judgment.');
       setLoading(false);
+      setAiProcessing(false);
     }
   };
 
@@ -209,6 +222,44 @@ const Dashboard: React.FC = () => {
           <div style={{ width: `${pct}%`, height: '100%', borderRadius: '3px', backgroundColor: color, transition: 'width 0.3s ease' }} />
         </div>
         <span className="text-sm" style={{ fontWeight: 600, color }}>{pct}%</span>
+      </div>
+    );
+  };
+
+  const renderAiProcessingOverlay = () => {
+    if (!aiProcessing) return null;
+    return (
+      <div style={{
+        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+        backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        zIndex: 9999, animation: 'fadeIn 0.3s ease'
+      }}>
+        <div style={{
+          background: 'var(--surface)', borderRadius: '1.5rem', padding: '3rem 4rem',
+          textAlign: 'center', boxShadow: '0 25px 60px rgba(0,0,0,0.3)',
+          maxWidth: '480px', width: '90%'
+        }}>
+          <div style={{
+            width: '64px', height: '64px', margin: '0 auto 1.5rem',
+            border: '4px solid var(--border)', borderTopColor: 'var(--primary)',
+            borderRadius: '50%',
+            animation: 'spin 1s linear infinite'
+          }} />
+          <h2 style={{ fontSize: '1.5rem', fontWeight: 700, marginBottom: '0.75rem', fontFamily: 'var(--font-heading)' }}>
+            🧠 AI is Analyzing the Judgment
+          </h2>
+          <p className="text-muted" style={{ lineHeight: 1.7 }}>
+            Gemini is reading the PDF, extracting directives, and generating action plans for each department...
+          </p>
+          <div style={{
+            marginTop: '1.5rem', padding: '0.75rem 1.5rem',
+            background: 'var(--primary-light)', borderRadius: '0.75rem',
+            fontSize: '0.85rem', color: 'var(--primary)'
+          }}>
+            ⏱ This usually takes 15–30 seconds
+          </div>
+        </div>
       </div>
     );
   };
@@ -508,6 +559,7 @@ const Dashboard: React.FC = () => {
 
   return (
     <div className="app-container">
+      {renderAiProcessingOverlay()}
       <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} role={role} />
       
       <main className="main-content">

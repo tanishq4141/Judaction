@@ -1,0 +1,30 @@
+[
+  {
+    "judgment_id": 11,
+    "case_id": "AS-2026-APRIL",
+    "department": "Police",
+    "specific_entity": "Local City Police Station",
+    "description": "Ensure peace and order. Document parsed length: 82304 chars.",
+    "deadline": "2026-05-21T18:17:18.047321",
+    "status": "REVIEW",
+    "action_type": "compliance",
+    "confidence": 0.95,
+    "source_text": "The local police authorities are directed to ensure strict compliance and maintain law and order.",
+    "id": 1,
+    "created_at": "2026-05-07T18:17:18.047370"
+  },
+  {
+    "judgment_id": 11,
+    "case_id": "AS-2026-APRIL",
+    "department": "Gov",
+    "specific_entity": "Municipal Corporation",
+    "description": "Review the compliance order extracted from the document and evaluate further steps.",
+    "deadline": "2026-06-06T18:17:18.047552",
+    "status": "REVIEW",
+    "action_type": "appeal_consideration",
+    "confidence": 0.88,
+    "source_text": "The Municipal Corporation shall review the order and submit a compliance report within four weeks.",
+    "id": 2,
+    "created_at": "2026-05-07T18:17:18.047607"
+  }
+]

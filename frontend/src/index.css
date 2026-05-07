@@ -87,6 +87,15 @@ h1, h2, h3, h4, h5, h6, .brand-font {
   100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
 }
 
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .animate-fade-in {
   animation: fadeInUp 0.4s ease-out forwards;
 }

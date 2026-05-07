@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Integer, DateTime
+from sqlalchemy import Column, String, Integer, DateTime, Float, Text
 from sqlalchemy.ext.declarative import declarative_base
 from datetime import datetime
 
@@ -40,6 +40,7 @@ import enum
 from sqlalchemy import Enum
 
 class TaskStatus(str, enum.Enum):
+    DRAFT = "DRAFT"
     PENDING = "PENDING"
     ACCEPTED = "ACCEPTED"
     REJECTED = "REJECTED"
@@ -53,7 +54,11 @@ class Task(Base):
     judgment_id = Column(Integer)
     case_id = Column(String, index=True)
     department = Column(String, index=True)
+    specific_entity = Column(String, nullable=True)
     description = Column(String)
     deadline = Column(DateTime, nullable=True)
-    status = Column(Enum(TaskStatus), default=TaskStatus.PENDING)
+    status = Column(Enum(TaskStatus), default=TaskStatus.DRAFT)
+    action_type = Column(String, nullable=True, default="compliance")  # compliance, appeal_consideration, filing, information
+    confidence = Column(Float, nullable=True, default=0.5)  # 0.0 to 1.0 confidence score
+    source_text = Column(Text, nullable=True, default="")  # Exact text from judgment supporting this task
     created_at = Column(DateTime, default=datetime.utcnow)
